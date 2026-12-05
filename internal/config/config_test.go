@@ -74,6 +74,58 @@ func TestMatchRuleGlobSemantics(t *testing.T) {
 	}
 }
 
+// Dot-prefixed filenames are not special to doublestar's glob matcher:
+// ".acme.env" matches "*.env" and "**/*.env" exactly as "acme.env" does,
+// and ".env" matches "*.env" too. The only divergence between
+// .gitattributes' pattern semantics and doublestar's is depth-related (a
+// bare pattern matches recursively in .gitattributes but only at the depth
+// it's written at in doublestar) — and that divergence applies equally to
+// dot-prefixed and non-dot-prefixed files (audit follow-up 2026-12-05,
+// reported via a ".acme.env" ErrNoMatchingRule failure).
+//
+// This test pins the dotfile cases explicitly so a future change to the
+// matcher can't quietly reintroduce a dotfile-specific mismatch.
+func TestMatchRuleDotfileGlobSemantics(t *testing.T) {
+	tests := []struct {
+		pattern string
+		path    string
+		want    bool
+	}{
+		// Root-level dotfiles: identical treatment to non-dotted files.
+		{"*.env", ".acme.env", true},
+		{"*.env", "acme.env", true},
+		{"*.env", ".env", true},
+		{"**/*.env", ".acme.env", true},
+		{"**/*.env", "config/.acme.env", true},
+		{".env", ".env", true},
+		{".*.env", ".acme.env", true},
+		{".*.env", "acme.env", false},
+		{".env*", ".env", true},
+
+		// Subdirectories: the only real divergence, and it is depth-related,
+		// not dot-related. "*.env" does NOT match at any depth in doublestar
+		// (matching .gitattributes' behavior here would be the mismatch);
+		// "**/*.env" does. Same for dotfiles as for regular files.
+		{"*.env", "config/.acme.env", false},
+		{"*.env", "sub/.env", false},
+		{"**/*.env", "config/.acme.env", true},
+		{"**/*.env", "sub/.env", true},
+		{"config/*.env", "config/.acme.env", true},
+		{"config/*.env", "config/acme.env", true},
+		{"config/*.env", ".acme.env", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.pattern+" -> "+tt.path, func(t *testing.T) {
+			cfg := &Config{Rules: []Rule{{Files: tt.pattern, Mode: ModeFile}}}
+			_, got := cfg.MatchRule(tt.path)
+			if got != tt.want {
+				t.Errorf("MatchRule(%q) with pattern %q = %v, want %v", tt.path, tt.pattern, got, tt.want)
+			}
+		})
+	}
+}
+
 // AC-4.3: when multiple rules' globs match the same path, the first rule in
 // file order wins.
 func TestMatchRulePrecedence(t *testing.T) {
